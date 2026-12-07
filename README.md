@@ -8,6 +8,10 @@
 ![iOS](https://img.shields.io/badge/iOS-17%2B-000000?logo=apple&logoColor=white)
 ![Dalvik](https://img.shields.io/badge/bytecode-Dalvik%20%2F%20DEX-3DDC84?logo=android&logoColor=white)
 ![Status](https://img.shields.io/badge/status-experimental-orange)
+[![CI](https://github.com/madmax-dev-br/apk-ios-native/actions/workflows/ci.yml/badge.svg)](https://github.com/madmax-dev-br/apk-ios-native/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/madmax-dev-br/apk-ios-native?include_prereleases&label=release)](https://github.com/madmax-dev-br/apk-ios-native/releases/latest)
+
+**[⬇️ Baixar a última versão](https://github.com/madmax-dev-br/apk-ios-native/releases/latest)**
 
 <img src="docs/screenshots/compose-approvals-debug.jpg" width="200" alt="App Jetpack Compose com Material 3">
 <img src="docs/screenshots/example-images.jpg" width="200" alt="Grade de imagens HTTPS com Coil">
@@ -228,13 +232,34 @@ APKNative/
 tools/
 ├── run-sim.sh              # build + instala + abre um APK no Simulator, mostrando o log da VM
 ├── run-catalog.sh          # roda um catálogo inteiro de APKs e conta as falhas
+├── build-release.sh        # gera .ipa sem assinatura + app do Simulator em dist/
 ├── build-libcore.sh        # recompila libcore.dex a partir do OpenJDK
 └── make-framework-res.py   # gera a tabela de resources android:
 ```
 
 Ao todo são cerca de **20 mil linhas de Swift**, sem dependências externas.
 
-## Rodando
+## Instalando
+
+Cada [release](https://github.com/madmax-dev-br/apk-ios-native/releases) traz:
+
+| Arquivo | Para |
+|---|---|
+| `APKNative-<versão>-unsigned.ipa` | **iPhone/iPad** (iOS 17+). Vem sem assinatura: instale com [AltStore](https://altstore.io), [SideStore](https://sidestore.io) ou [Sideloadly](https://sideloadly.io) usando seu Apple ID, ou assine com seu certificado de desenvolvedor. |
+| `APKNative-<versão>-simulator.zip` | **iOS Simulator** no Mac (arm64 e x86_64). |
+| `SHA256SUMS.txt` | checksums para conferir os arquivos (`shasum -a 256 -c SHA256SUMS.txt`). |
+
+No Simulator:
+
+```bash
+unzip APKNative-0.1.0-simulator.zip
+xcrun simctl install booted APKNative.app
+xcrun simctl launch booted dev.madmax.apknative
+```
+
+Dentro do app, toque em **+** para abrir qualquer `.apk`, ou escolha um dos exemplos.
+
+## Rodando a partir do código
 
 Requisitos: macOS com Xcode e um iOS Simulator.
 
@@ -259,6 +284,29 @@ tools/run-sim.sh /caminho/absoluto/app.apk   # qualquer APK do Mac (no Simulator
 | `STACKS=1` | imprime a pilha Java quando o app tenta carregar uma `.so` |
 
 No app, também dá para abrir um `.apk` pelo seletor de arquivos.
+
+## Pipeline e releases
+
+```mermaid
+flowchart LR
+    P["push / PR em main"] --> CI["CI · macos-26<br/>tools/build-release.sh"] --> ART["artefatos do build<br/>(14 dias)"]
+    T["git tag v1.2.3<br/>git push --tags"] --> R["Release · macos-26<br/>tools/build-release.sh v1.2.3"] --> GH["GitHub Release<br/>.ipa + simulator.zip + SHA256SUMS<br/>notas do CHANGELOG.md"]
+```
+
+- **CI** (`.github/workflows/ci.yml`): todo push e PR compila o app para iPhone e para o Simulator, em Release e sem assinatura. Os arquivos gerados ficam disponíveis como artefatos da execução.
+- **Release** (`.github/workflows/release.yml`): uma tag `vX.Y.Z` gera os artefatos e publica a release com as notas da seção correspondente do `CHANGELOG.md`. Versões `v0.*` e tags com sufixo (`-beta.1`) saem como *pre-release*. Também dá para disparar pela aba Actions, informando a tag.
+- **Localmente**: `tools/build-release.sh [versão]` gera exatamente os mesmos arquivos em `dist/`.
+
+Para lançar uma versão:
+
+1. Mova o que está em `## [Não lançado]` no `CHANGELOG.md` para uma nova seção `## [X.Y.Z] - AAAA-MM-DD` e faça o commit.
+2. Crie e envie a tag:
+
+   ```bash
+   git tag -a vX.Y.Z -m "APK Native X.Y.Z" && git push origin vX.Y.Z
+   ```
+
+O número de build (`CFBundleVersion`) é a contagem de commits, e a versão (`CFBundleShortVersionString`) vem da tag.
 
 ## Limitações
 

@@ -7,3 +7,4 @@ DerivedData/
 _capturas-*.png
 _pendente-nas/
 *.dex.bak
+dist/

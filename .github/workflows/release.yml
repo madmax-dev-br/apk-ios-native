@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag da release (ex.: v0.2.0). É criada no commit atual se ainda não existir.'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build e publicação
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Selecionar o Xcode mais novo
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: Build dos artefatos
+        run: tools/build-release.sh "$TAG"
+
+      - name: Logs do build
+        if: failure()
+        run: tail -100 build/release/*.log || true
+
+      - name: Notas da release (CHANGELOG.md)
+        run: |
+          V="${TAG#v}"
+          awk -v v="$V" '/^## /{p = ($2 == v || $2 == "["v"]")} p' CHANGELOG.md | sed '1d' > notes.md
+          [ -s notes.md ] || echo "Release $TAG." > notes.md
+          cat >> notes.md <<'MD'
+
+          ### Como instalar
+          - **iPhone/iPad**: `APKNative-*-unsigned.ipa` vem sem assinatura. Instale com AltStore, SideStore ou Sideloadly (usando seu Apple ID), ou assine com seu certificado de desenvolvedor.
+          - **iOS Simulator**: descompacte `APKNative-*-simulator.zip` e rode `xcrun simctl install booted APKNative.app`.
+          - Confira a integridade dos arquivos com `shasum -a 256 -c SHA256SUMS.txt`.
+          MD
+
+      - name: Publicar a release
+        run: |
+          PRE=""; [[ "$TAG" == *-* || "$TAG" == v0.* ]] && PRE="--prerelease"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "APK Native ${TAG#v}" --notes-file notes.md --target "$GITHUB_SHA" $PRE
+          fi

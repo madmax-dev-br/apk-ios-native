@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (iOS + Simulator)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Selecionar o Xcode mais novo
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: Build de release (sem assinatura)
+        run: tools/build-release.sh "0.0.0-ci.${GITHUB_RUN_NUMBER}"
+
+      - name: Logs do build
+        if: failure()
+        run: tail -100 build/release/*.log || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-native-ci-${{ github.run_number }}
+          path: dist/
+          retention-days: 14
