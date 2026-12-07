@@ -288,8 +288,8 @@ No app, também dá para abrir um `.apk` pelo seletor de arquivos.
 
 ```mermaid
 flowchart LR
-    P["push / PR em main"] --> CI["CI · macos-26<br/>tools/build-release.sh"] --> ART["artefatos do build<br/>(14 dias)"]
-    T["git tag v1.2.3<br/>git push --tags"] --> R["Release · macos-26<br/>tools/build-release.sh v1.2.3"] --> GH["GitHub Release<br/>.ipa (iPhone e Simulator) + SHA256SUMS<br/>notas do CHANGELOG.md"]
+    P["push / PR em main"] --> CI["CI · xcode-27<br/>tools/build-release.sh"] --> ART["artefatos do build<br/>(14 dias)"]
+    T["git tag v1.2.3<br/>git push --tags"] --> R["Release · xcode-27<br/>tools/build-release.sh v1.2.3"] --> GH["GitHub Release<br/>.ipa (iPhone e Simulator) + SHA256SUMS<br/>notas do CHANGELOG.md"]
 ```
 
 - **CI** (`.github/workflows/ci.yml`): todo push e PR compila o app para iPhone e para o Simulator, em Release e sem assinatura. Os arquivos gerados ficam disponíveis como artefatos da execução.

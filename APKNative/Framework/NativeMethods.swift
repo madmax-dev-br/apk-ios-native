@@ -7,7 +7,9 @@ enum NativeMethods {
 
     static func lookup(_ cls: String, _ key: String) -> Impl? {
         let k = cls + "." + key
-        if let f = table[k] ?? reflectArray[k] ?? posix[k] ?? sysprops[k] ?? zip[k] ?? memory[k] ?? nio[k] ?? sqlite[k] ?? net[k] ?? sockets[k] { return f }
+        // a plain loop: a long `??` chain over these dictionaries is too slow for older Swift type checkers
+        let tables: [[String: Impl]] = [table, reflectArray, posix, sysprops, zip, memory, nio, sqlite, net, sockets]
+        for t in tables { if let f = t[k] { return f } }
         // classes whose natives only report to platform services that are absent here: each returns its type's default
         if quietClasses.contains(cls) {
             let ret = JMethod.split(String(key[key.firstIndex(of: "(")!...])).1
