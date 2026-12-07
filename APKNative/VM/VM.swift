@@ -4,7 +4,7 @@ import Foundation
 /// resolution caches per DEX, and the call boundary between bytecode and native methods.
 final class VM {
     let apk: APK
-    let dexes: [DexFile]
+    private(set) var dexes: [DexFile]
     let framework: Framework
     weak var host: AndroidHost?
     private(set) var classes: [String: JClass] = [:]
@@ -71,6 +71,20 @@ final class VM {
         for (k, b) in boot.enumerated() {
             for (desc, i) in b.classDefIndex where bootDefs[desc] == nil || (k > 0 && desc.hasPrefix("Ljava/") && !desc.hasPrefix("Ljava/util/concurrent/")) { bootDefs[desc] = (b, i) }
         }
+    }
+
+    /// Code loaded at run time (dalvik.system.DexFile, DexClassLoader, InMemoryDexClassLoader): its classes join the
+    /// app's namespace; a name the APK or an earlier load already defines keeps that definition.
+    @discardableResult
+    func addDex(_ bytes: [UInt8]) throws -> DexFile {
+        let d = try DexFile(bytes: bytes, index: dexes.count)
+        dexes.append(d)
+        methodCache.append(Array(repeating: nil, count: d.methodCount))
+        fieldCache.append(Array(repeating: nil, count: d.fieldCount))
+        typeCache.append(Array(repeating: nil, count: d.typeCount))
+        stringCache.append(Array(repeating: nil, count: d.stringCount))
+        for (desc, i) in d.classDefIndex where classDefs[desc] == nil { classDefs[desc] = (d, i) }
+        return d
     }
 
     func trace(_ s: String) { log.append(s); if log.count > 400 { log.removeFirst(100) }; print("[vm]", s) }

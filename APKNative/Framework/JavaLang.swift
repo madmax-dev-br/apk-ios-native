@@ -223,7 +223,7 @@ enum JavaLang {
             d.m("getDeclaredAnnotations()[Ljava/lang/annotation/Annotation;") { vm, _ in .ref(try vm.newArray("[Ljava/lang/annotation/Annotation;", 0)) }
             d.s("getPackage(Ljava/lang/String;)Ljava/lang/Package;") { _, _ in .null }
         }
-        fw.define("Ljava/lang/Class;", O) { d in
+        fw.define("Ljava/lang/Class;", O, interfaces: ["Ljava/lang/reflect/Type;", "Ljava/lang/reflect/GenericDeclaration;", "Ljava/lang/reflect/AnnotatedElement;", "Ljava/io/Serializable;"]) { d in
             func c(_ v: Value) -> JClass { v.obj!.peer as! JClass }
             d.m("getName()Ljava/lang/String;") { vm, a in vm.jstr(c(a[0]).javaName) }
             d.m("toString()Ljava/lang/String;") { vm, a in vm.jstr((c(a[0]).isInterface ? "interface " : "class ") + c(a[0]).javaName) }

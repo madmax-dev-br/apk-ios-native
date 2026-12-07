@@ -43,6 +43,7 @@ final class Framework {
         JavaCore.register(self)
         JavaThreads.register(self)
         Reflection.register(self)
+        PlatformStatics.register(self)
         AndroidFramework.register(self)
         AndroidUtil.register(self)
         VarHandles.register(self)
