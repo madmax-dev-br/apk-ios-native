@@ -1,0 +1,12 @@
+APK Native inclui componentes de terceiros em APKNative/Runtime/:
+
+- framework.dex e a tabela de resources (framework-res.bin, framework-res-files.zip): derivados do
+  Android Open Source Project (AOSP), licenciados sob a Apache License 2.0
+  (veja APKNative/Runtime/LICENSE-APACHE-2.0.txt).
+
+- libcore.dex: compilado a partir de fontes do OpenJDK (java.base etc., lista em tools/libcore-sources.txt),
+  licenciadas sob a GNU General Public License v2 com a "Classpath Exception".
+  As fontes correspondentes estão em lib/src.zip de qualquer JDK 21 e em https://github.com/openjdk/jdk21u;
+  o script tools/build-libcore.sh reproduz o arquivo.
+
+Os APKs em APKNative/Examples são fixtures de teste.

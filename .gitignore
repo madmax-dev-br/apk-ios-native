@@ -1,0 +1,9 @@
+.work/
+build/
+xcuserdata/
+*.xcuserstate
+DerivedData/
+.DS_Store
+_capturas-*.png
+_pendente-nas/
+*.dex.bak
