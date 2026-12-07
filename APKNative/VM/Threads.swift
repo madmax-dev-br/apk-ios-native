@@ -205,14 +205,40 @@ final class VMThreads {
             while true {
                 Thread.sleep(forTimeInterval: seconds)
                 acquire()
-                var text = "[vm] pilhas Java:"
-                for r in [main!] + records.values.filter({ $0.alive && $0 !== main }) {
-                    text += "\n  [\(r.name)]" + r.frames.suffix(8).reversed().map { "\n    \($0.pretty)" }.joined()
-                }
+                let text = "[vm] pilhas Java:" + stacksText(depth: 8)
                 release()
                 print(text)
             }
         }
+    }
+
+    /// The innermost Java frames of every live thread. Call it holding the VM lock.
+    func stacksText(depth: Int) -> String {
+        var text = ""
+        for r in [main!] + records.values.filter({ $0.alive && $0 !== main }) {
+            text += "\n  [\(r.name)]" + r.frames.suffix(depth).reversed().map { "\n    \($0.pretty)" }.joined()
+        }
+        return text
+    }
+
+    /// The Java thread holding the VM lock now, if any (debug panel, watchdog).
+    var holderName: String? { cond.lock(); defer { cond.unlock() }; return holder?.name }
+
+    /// Debug panel: runs `body` holding the VM lock if it frees up within `timeout`, without queueing behind the
+    /// running threads for longer (a hung app must not hang the panel). Returns false when it gave up.
+    func lockedIfFree(timeout: TimeInterval, _ body: () -> Void) -> Bool {
+        let me = current
+        cond.lock()
+        if holder === me { cond.unlock(); body(); return true }
+        let deadline = Date().addingTimeInterval(timeout)
+        while !(holder == nil && serving == nextTicket) {
+            if !cond.wait(until: deadline) { cond.unlock(); return false }
+        }
+        nextTicket += 1; holder = me
+        cond.unlock()
+        body()
+        release()
+        return true
     }
 
     /// The Java Thread objects of the threads still running (for Thread.getAllStackTraces / enumerate).

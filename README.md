@@ -263,6 +263,16 @@ xcrun simctl launch booted dev.madmax.apknative
 
 Dentro do app, toque em **+** para abrir qualquer `.apk`, ou escolha um dos exemplos.
 
+### Depurando no aparelho
+
+Se um app ficar em tela branca ou travar, **deslize a partir da borda direita da tela**. Isso abre o painel de debug:
+
+- **Resumo**: versão e aparelho, o APK e a Activity de entrada, a pilha de Activities, a árvore de Views com as posições, as pilhas Java das threads, as falhas e exceções, as partes do Android que faltam e as últimas linhas do console.
+- **Console**: o log inteiro da execução (`[vm]`, `System.out`, `android.util.Log`).
+- **Anterior**: o log da execução passada, útil quando o app travou e foi fechado.
+
+Os botões **Copiar** e **Enviar** (AirDrop, Arquivos, Mensagens…) levam o texto da aba aberta. O mesmo painel abre pela 🐞 na tela inicial e pelo botão **DEBUG** do relatório de falha. O log também fica salvo em *Arquivos › No meu iPhone › APK Native › Logs* (`console.log` e `console-anterior.log`). Se a tela principal parar de responder por mais de 5 s, o log registra uma linha `[watchdog]`.
+
 ## Rodando a partir do código
 
 Requisitos: macOS com Xcode e um iOS Simulator.

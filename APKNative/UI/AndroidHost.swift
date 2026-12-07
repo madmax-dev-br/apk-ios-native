@@ -38,7 +38,9 @@ final class AndroidHost: UIViewController {
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
-    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .left }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { [.left, .right] }
+    /// The APK running now (the watchdog names who holds its VM lock).
+    static weak var current: AndroidHost?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -53,6 +55,11 @@ final class AndroidHost: UIViewController {
         let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgeBack(_:)))
         edge.edges = .left
         view.addGestureRecognizer(edge)
+        // swipe from the right edge: the debug panel (summary, console, Java stacks)
+        let debug = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgeDebug(_:)))
+        debug.edges = .right
+        view.addGestureRecognizer(debug)
+        AndroidHost.current = self
         tick()
         clockTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.tick() }
     }
@@ -234,6 +241,41 @@ final class AndroidHost: UIViewController {
         dispatch("onBackPressed") { vm in try vm.callVirtual(top.obj, "onBackPressed", "()V") }
     }
 
+    @objc private func edgeDebug(_ g: UIScreenEdgePanGestureRecognizer) {
+        guard g.state == .ended || g.state == .recognized else { return }
+        openDebugPanel()
+    }
+
+    func openDebugPanel() {
+        var top: UIViewController = self
+        while let p = top.presentedViewController { top = p }
+        if top is DebugPanel { return }
+        top.present(DebugPanel(host: self), animated: true)
+    }
+
+    /// For the debug panel: the Activity stack, the view tree and the Java stacks.
+    func debugState() -> String {
+        var s = "Activities (\(stack.count)): " + (stack.isEmpty ? "(nenhuma)" : stack.map {
+            ($0.obj.cls.javaName) + ($0.finished ? " [finalizando]" : "")
+        }.joined(separator: " › "))
+        s += "\nTela: \(Int(surface.bounds.width))x\(Int(surface.bounds.height))"
+        if crashView != nil { s += " · mostrando o relatório de falha" }
+        guard let vm else { return s + "\nVM não iniciou" }
+        var tree = "", stacks = ""
+        let got = vm.threads.lockedIfFree(timeout: 1.5) {
+            if let top = stack.last { tree = treeText(top.window) }
+            stacks = vm.threads.stacksText(depth: 14)
+        }
+        if got {
+            s += "\n\n== Árvore de views ==\n" + (tree.isEmpty ? "(vazia: a Activity não pôs nenhuma view)\n" : tree)
+            s += "\n== Pilhas Java ==" + stacks
+        } else {
+            s += "\n\nA VM está ocupada há mais de 1,5 s (lock com a thread \(vm.threads.holderName ?? "?")): "
+            s += "o app pode estar travado num laço. Toque em Atualizar para tentar de novo."
+        }
+        return s
+    }
+
     // MARK: layout
 
     func setNeedsLayout() {
@@ -262,6 +304,11 @@ final class AndroidHost: UIViewController {
     /// Debug: the view tree with frames (APKNATIVE_DUMP=1), printed when it changes.
     private var lastDump = ""
     private func dumpTree(_ root: AView) {
+        let out = treeText(root)
+        if out != lastDump { lastDump = out; print("[tree]\n" + out) }
+    }
+
+    private func treeText(_ root: AView) -> String {
         var out = ""
         func walk(_ v: AView, _ depth: Int) {
             let f = v.ui.frame
@@ -276,7 +323,7 @@ final class AndroidHost: UIViewController {
             for c in v.children { walk(c, depth + 1) }
         }
         walk(root, 0)
-        if out != lastDump { lastDump = out; print("[tree]\n" + out) }
+        return out
     }
 
     // MARK: crash
@@ -309,10 +356,18 @@ final class AndroidHost: UIViewController {
         card.backgroundColor = .white
         card.layer.cornerRadius = 4
         let t = UILabel(); t.text = "\(apk.label): \(title)"; t.font = .systemFont(ofSize: 18, weight: .medium); t.numberOfLines = 0
-        let d = UILabel(); d.text = detail; d.font = .monospacedSystemFont(ofSize: 12, weight: .regular); d.numberOfLines = 0; d.textColor = .darkGray
+        // the report scrolls inside the card, so the buttons stay on screen however long the stack trace is
+        let d = UITextView(); d.text = detail; d.font = .monospacedSystemFont(ofSize: 12, weight: .regular); d.textColor = .darkGray
+        d.isEditable = false; d.backgroundColor = .clear; d.textContainerInset = .zero; d.textContainer.lineFragmentPadding = 0
         let close = UIButton(type: .system); close.setTitle("FECHAR APP", for: .normal); close.tintColor = Theme.accent
         close.addAction(UIAction { [weak self] _ in self?.exit() }, for: .touchUpInside)
-        let stackView = UIStackView(arrangedSubviews: [t, d, close]); stackView.axis = .vertical; stackView.spacing = 14; stackView.alignment = .leading
+        let debug = UIButton(type: .system); debug.setTitle("DEBUG", for: .normal); debug.tintColor = Theme.accent
+        debug.addAction(UIAction { [weak self] _ in self?.openDebugPanel() }, for: .touchUpInside)
+        let buttons = UIStackView(arrangedSubviews: [close, debug]); buttons.spacing = 24
+        let stackView = UIStackView(arrangedSubviews: [t, d, buttons]); stackView.axis = .vertical; stackView.spacing = 14; stackView.alignment = .fill
+        buttons.alignment = .leading; buttons.distribution = .fill; buttons.addArrangedSubview(UIView())
+        let fit = d.sizeThatFits(CGSize(width: view.bounds.width - 88, height: .greatestFiniteMagnitude)).height
+        let natural = d.heightAnchor.constraint(equalToConstant: fit); natural.priority = .defaultHigh
         stackView.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(stackView); card.translatesAutoresizingMaskIntoConstraints = false
         v.addSubview(card)
@@ -321,6 +376,7 @@ final class AndroidHost: UIViewController {
             card.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -24),
             stackView.topAnchor.constraint(equalTo: card.topAnchor, constant: 20), stackView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
             stackView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20), stackView.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
+            natural, d.heightAnchor.constraint(lessThanOrEqualTo: v.heightAnchor, multiplier: 0.6),
         ])
         crashView?.removeFromSuperview()
         crashView = v

@@ -8,6 +8,10 @@ extension UTType {
 @main
 struct APKNativeApp: App {
     @StateObject private var library = Library()
+    init() {
+        DebugLog.shared.start()
+        DebugLog.shared.startWatchdog { AndroidHost.current?.vm?.threads.holderName }
+    }
     var body: some Scene {
         WindowGroup {
             LauncherView()
@@ -88,6 +92,12 @@ struct LauncherView: View {
     @State private var picking = false
     let columns = [GridItem(.adaptive(minimum: 84), spacing: 18)]
 
+    private func openDebug() {
+        guard var top = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first?.rootViewController else { return }
+        while let p = top.presentedViewController { top = p }
+        top.present(DebugPanel(host: nil), animated: true)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -115,6 +125,7 @@ struct LauncherView: View {
             }
             .navigationTitle("APK Native")
             .toolbar {
+                Button { openDebug() } label: { Label("Debug", systemImage: "ladybug") }
                 Button { picking = true } label: { Label("Abrir APK", systemImage: "plus") }
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.apk, .zip, .data]) { result in

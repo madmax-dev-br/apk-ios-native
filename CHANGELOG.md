@@ -11,8 +11,11 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - `Class/ClassLoader.getResource(s)` devolvem `jar:file:/data/app/<pkg>/base.apk!/<entrada>`.
 - Estáticos de `ExpandableListView` (posições empacotadas) e `CdmaCellLocation.convertQuartSecToDecDegrees`.
 - APK de teste de reflexão em `tools/reflection-probe/`.
+- Painel de debug, aberto deslizando da borda direita durante a execução (ou pela 🐞 na tela inicial ou pelo botão DEBUG do relatório de falha). Tem um resumo (APK, Activities, árvore de Views, pilhas Java, falhas, partes que faltam), o console inteiro e o log da execução anterior, com botões para copiar e enviar.
+- O console é guardado em memória e em `Documents/Logs/console.log`, visível no app Arquivos. Um watchdog anota no log quando a thread principal para de responder.
 
 ### Corrigido
+- O relatório "O app parou" rola dentro do cartão, então os botões continuam visíveis mesmo com pilhas longas.
 - `invoke-super` despacha a partir da superclasse da classe do método chamador, mesmo quando a referência cita a própria classe (recursão infinita no `Application` do pairip).
 
 ## [0.1.0] - 2026-12-07

@@ -4,7 +4,7 @@
 # usage: tools/run-catalog.sh [out dir] [seconds per app] [name filter]
 cd "$(dirname "$0")/.."
 D=${SIM_UDID:-booted}
-FIX=${FIXTURES:-../apk-web/fixtures}
+FIX=$(cd "${FIXTURES:-../apk-web/fixtures}" && pwd)   # absolute: the app opens it from its own working directory
 OUT=${1:-/tmp/apknative-catalog}; SECS=${2:-15}; FILTER=${3:-}
 mkdir -p $OUT
 [[ -n "$NOBUILD" ]] || { xcodebuild -project APKNative.xcodeproj -scheme APKNative -destination "generic/platform=iOS Simulator" -derivedDataPath build build 2>&1 | grep -E "error:|BUILD" | head -20 | tee /dev/stderr | grep -q "BUILD SUCCEEDED" || exit 1
