@@ -105,14 +105,15 @@ enum Reflection {
         }
         fw.interface("Ljava/lang/reflect/AnnotatedElement;")
         fw.interface("Ljava/lang/reflect/Member;", "getName()Ljava/lang/String;", "getModifiers()I", "getDeclaringClass()Ljava/lang/Class;")
-        fw.interface("Ljava/lang/reflect/GenericDeclaration;")
+        Generics.register(fw)
+        Proxies.register(fw)
 
         fw.define(F, "Ljava/lang/reflect/AccessibleObject;", interfaces: ["Ljava/lang/reflect/Member;"]) { d in
             d.fields = [("declaringClass", "Ljava/lang/Class;"), ("name", "Ljava/lang/String;"), ("type", "Ljava/lang/Class;"), ("modifiers", "I")]
             func info(_ v: Value) -> FieldInfo { v.obj!.peer as! FieldInfo }
             d.m("getName()Ljava/lang/String;") { _, a in .ref(a[0].obj!.refField("name")) }
             d.m("getType()Ljava/lang/Class;") { _, a in .ref(a[0].obj!.refField("type")) }
-            d.m("getGenericType()Ljava/lang/reflect/Type;") { _, a in .ref(a[0].obj!.refField("type")) }
+            Generics.fieldMembers(d)
             d.m("getDeclaringClass()Ljava/lang/Class;") { _, a in .ref(a[0].obj!.refField("declaringClass")) }
             d.m("getModifiers()I") { _, a in .i(a[0].obj!.int("modifiers")) }
             d.m("isSynthetic()Z") { _, a in .z(a[0].obj!.int("modifiers") & 0x1000 != 0) }
@@ -172,9 +173,9 @@ enum Reflection {
                 d.m("getDeclaringClass()Ljava/lang/Class;") { _, a in .ref(a[0].obj!.refField("declaringClass")) }
                 d.m("getModifiers()I") { _, a in .i(a[0].obj!.int("modifiers")) }
                 d.m("getParameterTypes()[Ljava/lang/Class;") { vm, a in .ref(try classArray(vm, m(a[0]).params)) }
-                d.m("getGenericParameterTypes()[Ljava/lang/reflect/Type;") { vm, a in .ref(try classArray(vm, m(a[0]).params)) }
+                Generics.executableMembers(d, isCtor: isCtor)
                 d.m("getParameterCount()I") { _, a in .i(Int32(m(a[0]).params.count)) }
-                d.m("getExceptionTypes()[Ljava/lang/Class;") { vm, _ in .ref(try classArray(vm, [])) }
+                Proxies.executableMembers(d)
                 d.m("isVarArgs()Z") { _, a in .z(m(a[0]).access & 0x80 != 0) }
                 d.m("isSynthetic()Z") { _, a in .z(m(a[0]).access & 0x1000 != 0) }
                 d.m("isBridge()Z") { _, a in .z(m(a[0]).access & 0x40 != 0) }
@@ -213,7 +214,6 @@ enum Reflection {
                     }
                 } else {
                     d.m("getReturnType()Ljava/lang/Class;") { vm, a in .ref(try vm.classObject(vm.cls(m(a[0]).ret))) }
-                    d.m("getGenericReturnType()Ljava/lang/reflect/Type;") { vm, a in .ref(try vm.classObject(vm.cls(m(a[0]).ret))) }
                     d.m("getDefaultValue()Ljava/lang/Object;") { _, _ in .null }
                     d.m("invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;") { vm, a in
                         let jm = m(a[0])
@@ -305,6 +305,7 @@ enum Reflection {
             try vm.javaException("Ljava/lang/NoSuch\(kind)Exception;", what)
         }
         annotationQueries(d)
+        Generics.classMembers(d)
         d.m("getDeclaredField(Ljava/lang/String;)Ljava/lang/reflect/Field;") { vm, a in
             let k = c(a[0]), n = vm.str(a[1]) ?? ""
             guard let i = declaredFields(k).first(where: { $0.name == n }) else { throw try noSuch(vm, "Field", n) }

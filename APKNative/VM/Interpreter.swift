@@ -266,6 +266,10 @@ enum Interpreter {
                             if kind == 0 || kind == 4 {
                                 if let impl = recv.cls.findVirtual(target.key) { callee = impl }
                                 else if recv is JArray, let impl = try vm.cls("Ljava/lang/Object;").findVirtual(target.key) { callee = impl }
+                            } else if kind == 1, !target.cls.isInterface, let sup = m.cls.superclass, let impl = sup.findVirtual(target.key) {
+                                // invoke-super dispatches from the superclass of the calling method's class, whatever class
+                                // the reference names (pairip's wrapper Application names itself: Application.attachBaseContext)
+                                callee = impl
                             }
                         }
                         result = try vm.invoke(callee, gather(regs, callee, hasThis: kind != 3))

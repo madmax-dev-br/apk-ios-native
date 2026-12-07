@@ -4,6 +4,17 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Não lançado]
 
+### Adicionado
+- Reflexão de tipos genéricos lida da anotação `Signature` do DEX: `Class.getGenericSuperclass/getGenericInterfaces/getTypeParameters`, `Field.getGenericType`, `Method/Constructor.getGeneric*` (`ParameterizedType`, `TypeVariable`, `WildcardType`, `GenericArrayType`). `Class` passa a implementar `Type`. Destrava o `TypeToken` do Gson.
+- `java.lang.reflect.Proxy` (com `UndeclaredThrowableException`), `Parameter`/`getParameters` e `getExceptionTypes` pela anotação `Throws`.
+- DEX carregado em tempo de execução: `dalvik.system.DexFile`, `DexClassLoader`, `InMemoryDexClassLoader`, `PathClassLoader` com caminho e `addDexPath`.
+- `Class/ClassLoader.getResource(s)` devolvem `jar:file:/data/app/<pkg>/base.apk!/<entrada>`.
+- Estáticos de `ExpandableListView` (posições empacotadas) e `CdmaCellLocation.convertQuartSecToDecDegrees`.
+- APK de teste de reflexão em `tools/reflection-probe/`.
+
+### Corrigido
+- `invoke-super` despacha a partir da superclasse da classe do método chamador, mesmo quando a referência cita a própria classe (recursão infinita no `Application` do pairip).
+
 ## [0.1.0] - 2026-12-07
 
 Primeira release pública.
