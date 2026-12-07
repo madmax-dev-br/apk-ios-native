@@ -11,7 +11,7 @@
 [![CI](https://github.com/madmax-dev-br/apk-ios-native/actions/workflows/ci.yml/badge.svg)](https://github.com/madmax-dev-br/apk-ios-native/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/madmax-dev-br/apk-ios-native?include_prereleases&label=release)](https://github.com/madmax-dev-br/apk-ios-native/releases/latest)
 
-**[⬇️ Baixar a última versão](https://github.com/madmax-dev-br/apk-ios-native/releases/latest)**
+**⬇️ Download direto:** [iPhone/iPad (.ipa)](https://github.com/madmax-dev-br/apk-ios-native/releases/download/nightly/APKNative-nightly-unsigned.ipa) · [iOS Simulator (.ipa)](https://github.com/madmax-dev-br/apk-ios-native/releases/download/nightly/APKNative-nightly-simulator.ipa) · [todas as versões](https://github.com/madmax-dev-br/apk-ios-native/releases)
 
 <img src="docs/screenshots/compose-approvals-debug.jpg" width="200" alt="App Jetpack Compose com Material 3">
 <img src="docs/screenshots/example-images.jpg" width="200" alt="Grade de imagens HTTPS com Coil">
@@ -241,7 +241,12 @@ Ao todo são cerca de **20 mil linhas de Swift**, sem dependências externas.
 
 ## Instalando
 
-Cada [release](https://github.com/madmax-dev-br/apk-ios-native/releases) traz:
+Links diretos para o build mais recente de `main`, sem zip:
+
+- 📱 **iPhone/iPad**: [APKNative-nightly-unsigned.ipa](https://github.com/madmax-dev-br/apk-ios-native/releases/download/nightly/APKNative-nightly-unsigned.ipa)
+- 💻 **iOS Simulator**: [APKNative-nightly-simulator.ipa](https://github.com/madmax-dev-br/apk-ios-native/releases/download/nightly/APKNative-nightly-simulator.ipa)
+
+As versões estáveis ficam em [Releases](https://github.com/madmax-dev-br/apk-ios-native/releases/latest). Cada release traz:
 
 | Arquivo | Para |
 |---|---|
@@ -288,12 +293,13 @@ No app, também dá para abrir um `.apk` pelo seletor de arquivos.
 
 ```mermaid
 flowchart LR
-    P["push / PR em main"] --> CI["CI · xcode-27<br/>tools/build-release.sh"] --> ART["artefatos do build<br/>(14 dias)"]
+    P["push / PR"] --> CI["CI · xcode-27<br/>tools/build-release.sh"] --> ART["artefatos do build<br/>(14 dias)"]
+    CI -- "push em main" --> N["release nightly<br/>.ipa com link fixo"]
     T["git tag v1.2.3<br/>git push --tags"] --> R["Release · xcode-27<br/>tools/build-release.sh v1.2.3"] --> GH["GitHub Release<br/>.ipa (iPhone e Simulator) + SHA256SUMS<br/>notas do CHANGELOG.md"]
 ```
 
-- **CI** (`.github/workflows/ci.yml`): todo push e PR compila o app para iPhone e para o Simulator, em Release e sem assinatura. Os arquivos gerados ficam disponíveis como artefatos da execução.
-- **Release** (`.github/workflows/release.yml`): uma tag `vX.Y.Z` gera os artefatos e publica a release com as notas da seção correspondente do `CHANGELOG.md`. Versões `v0.*` e tags com sufixo (`-beta.1`) saem como *pre-release*. Também dá para disparar pela aba Actions, informando a tag.
+- **CI** (`.github/workflows/ci.yml`): todo push e PR compila o app para iPhone e para o Simulator, em Release e sem assinatura. Os arquivos ficam como artefatos da execução. Num push em `main`, as `.ipa` também vão para a release **nightly**, com links fixos para download direto, sem zip.
+- **Release** (`.github/workflows/release.yml`): uma tag `vX.Y.Z` gera os artefatos e publica a release com as notas da seção correspondente do `CHANGELOG.md`. Tags com sufixo (`-beta.1`, `-rc.1`) saem como *pre-release*. Também dá para disparar pela aba Actions, informando a tag.
 - **Localmente**: `tools/build-release.sh [versão]` gera exatamente os mesmos arquivos em `dist/`.
 
 Para lançar uma versão:

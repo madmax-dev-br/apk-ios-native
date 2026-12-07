@@ -53,7 +53,7 @@ jobs:
 
       - name: Publicar a release
         run: |
-          PRE=""; [[ "$TAG" == *-* || "$TAG" == v0.* ]] && PRE="--prerelease"
+          PRE=""; [[ "$TAG" == *-* ]] && PRE="--prerelease"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
