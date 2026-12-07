@@ -232,7 +232,7 @@ APKNative/
 tools/
 ├── run-sim.sh              # build + instala + abre um APK no Simulator, mostrando o log da VM
 ├── run-catalog.sh          # roda um catálogo inteiro de APKs e conta as falhas
-├── build-release.sh        # gera .ipa sem assinatura + app do Simulator em dist/
+├── build-release.sh        # gera as .ipa (iPhone sem assinatura e Simulator) em dist/
 ├── build-libcore.sh        # recompila libcore.dex a partir do OpenJDK
 └── make-framework-res.py   # gera a tabela de resources android:
 ```
@@ -246,14 +246,13 @@ Cada [release](https://github.com/madmax-dev-br/apk-ios-native/releases) traz:
 | Arquivo | Para |
 |---|---|
 | `APKNative-<versão>-unsigned.ipa` | **iPhone/iPad** (iOS 17+). Vem sem assinatura: instale com [AltStore](https://altstore.io), [SideStore](https://sidestore.io) ou [Sideloadly](https://sideloadly.io) usando seu Apple ID, ou assine com seu certificado de desenvolvedor. |
-| `APKNative-<versão>-simulator.zip` | **iOS Simulator** no Mac (arm64 e x86_64). |
+| `APKNative-<versão>-simulator.ipa` | **iOS Simulator** no Mac (arm64 e x86_64). |
 | `SHA256SUMS.txt` | checksums para conferir os arquivos (`shasum -a 256 -c SHA256SUMS.txt`). |
 
 No Simulator:
 
 ```bash
-unzip APKNative-0.1.0-simulator.zip
-xcrun simctl install booted APKNative.app
+xcrun simctl install booted APKNative-0.1.0-simulator.ipa
 xcrun simctl launch booted dev.madmax.apknative
 ```
 
@@ -290,7 +289,7 @@ No app, também dá para abrir um `.apk` pelo seletor de arquivos.
 ```mermaid
 flowchart LR
     P["push / PR em main"] --> CI["CI · macos-26<br/>tools/build-release.sh"] --> ART["artefatos do build<br/>(14 dias)"]
-    T["git tag v1.2.3<br/>git push --tags"] --> R["Release · macos-26<br/>tools/build-release.sh v1.2.3"] --> GH["GitHub Release<br/>.ipa + simulator.zip + SHA256SUMS<br/>notas do CHANGELOG.md"]
+    T["git tag v1.2.3<br/>git push --tags"] --> R["Release · macos-26<br/>tools/build-release.sh v1.2.3"] --> GH["GitHub Release<br/>.ipa (iPhone e Simulator) + SHA256SUMS<br/>notas do CHANGELOG.md"]
 ```
 
 - **CI** (`.github/workflows/ci.yml`): todo push e PR compila o app para iPhone e para o Simulator, em Release e sem assinatura. Os arquivos gerados ficam disponíveis como artefatos da execução.

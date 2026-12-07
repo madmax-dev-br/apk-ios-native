@@ -47,7 +47,7 @@ jobs:
 
           ### Como instalar
           - **iPhone/iPad**: `APKNative-*-unsigned.ipa` vem sem assinatura. Instale com AltStore, SideStore ou Sideloadly (usando seu Apple ID), ou assine com seu certificado de desenvolvedor.
-          - **iOS Simulator**: descompacte `APKNative-*-simulator.zip` e rode `xcrun simctl install booted APKNative.app`.
+          - **iOS Simulator**: `xcrun simctl install booted APKNative-*-simulator.ipa`.
           - Confira a integridade dos arquivos com `shasum -a 256 -c SHA256SUMS.txt`.
           MD
 
