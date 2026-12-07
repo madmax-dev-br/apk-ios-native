@@ -133,7 +133,7 @@ O verificador do DEX garante que um registrador é sempre lido com o tipo com qu
 
 ```mermaid
 flowchart LR
-    Q["cls(&quot;Lfoo/Bar;&quot;)"] --> A{"classe do APK?<br/>(e não é plataforma)"}
+    Q["VM.cls: Lfoo/Bar;"] --> A{"classe do APK?<br/>(e não é plataforma)"}
     A -- sim --> APKC["carrega do DEX do app"]
     A -- não --> B{"overlay?"}
     B -- sim --> OV["carrega do boot DEX<br/>e troca métodos por Swift"]
