@@ -28,6 +28,14 @@ final class AndroidHost: UIViewController {
     private var layoutScheduled = false
     private var laying = false
     private var clockTimer: Timer?
+    private let boundsOverlay = LayoutBoundsOverlay()
+
+    /// Developer option "Mostrar limites do layout" (as Android's Show layout bounds): an overlay over the app with
+    /// every view's bounds; the app's own pixels do not change.
+    static var showLayoutBounds: Bool {
+        get { UserDefaults.standard.bool(forKey: "showLayoutBounds") }
+        set { UserDefaults.standard.set(newValue, forKey: "showLayoutBounds") }
+    }
 
     init(apk: APK) {
         self.apk = apk
@@ -51,6 +59,7 @@ final class AndroidHost: UIViewController {
         statusBar.addSubview(clock)
         surface.host = self
         view.addSubview(surface)
+        view.addSubview(boundsOverlay)
         view.addSubview(statusBar)
         let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgeBack(_:)))
         edge.edges = .left
@@ -75,6 +84,7 @@ final class AndroidHost: UIViewController {
         statusBar.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: top)
         clock.frame = CGRect(x: 28, y: top - 22, width: 80, height: 18)
         surface.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: view.bounds.height - top)
+        boundsOverlay.frame = surface.frame
         crashView?.frame = view.bounds
         layoutNow()
     }
@@ -260,6 +270,9 @@ final class AndroidHost: UIViewController {
         }.joined(separator: " › "))
         s += "\nTela: \(Int(surface.bounds.width))x\(Int(surface.bounds.height))"
         if crashView != nil { s += " · mostrando o relatório de falha" }
+        if let c = vm?.singletons["choreographer"]?.peer as? Choreographer.Peer {
+            s += String(format: "\nQuadros (Choreographer): %d, %d callbacks, intervalo %.1f ms", c.frames, c.batched, Double(c.interval) / 1e6)
+        }
         guard let vm else { return s + "\nVM não iniciou" }
         var tree = "", stacks = ""
         let got = vm.threads.lockedIfFree(timeout: 1.5) {
@@ -298,7 +311,24 @@ final class AndroidHost: UIViewController {
             _ = top.window.measure(.exactly(size.width), .exactly(size.height))
             top.window.layout(CGRect(origin: .zero, size: size))
         }
+        refreshLayoutBounds()
         if ProcessInfo.processInfo.environment["APKNATIVE_DUMP"] != nil { dumpTree(top.window) }
+    }
+
+    /// Redraws the layout-bounds overlay (or hides it when the option is off).
+    func refreshLayoutBounds() {
+        guard AndroidHost.showLayoutBounds, let root = stack.last?.window, crashView == nil else {
+            boundsOverlay.rects = []; boundsOverlay.isHidden = true; return
+        }
+        var rects: [CGRect] = []
+        func walk(_ v: AView) {
+            guard v.visibility == 0, !v.ui.isHidden else { return }
+            rects.append(v.ui.convert(v.ui.bounds, to: surface))
+            for c in v.children { walk(c) }
+        }
+        walk(root)
+        boundsOverlay.isHidden = false
+        boundsOverlay.rects = rects
     }
 
     /// Debug: the view tree with frames (APKNATIVE_DUMP=1), printed when it changes.
@@ -458,5 +488,37 @@ final class PaddedLabel: UILabel {
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         let s = super.sizeThatFits(CGSize(width: size.width - inset.left - inset.right, height: size.height))
         return CGSize(width: s.width + inset.left + inset.right, height: s.height + inset.top + inset.bottom)
+    }
+}
+
+/// Draws view bounds as Android's Show layout bounds does: a thin red frame and blue corner marks per view.
+final class LayoutBoundsOverlay: UIView {
+    var rects: [CGRect] = [] { didSet { setNeedsDisplay() } }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isOpaque = false
+        backgroundColor = .clear
+        isHidden = true
+        contentMode = .redraw
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ rect: CGRect) {
+        guard let g = UIGraphicsGetCurrentContext() else { return }
+        let px = 1 / max(1, window?.screen.scale ?? 2)
+        g.setLineWidth(px)
+        g.setStrokeColor(UIColor(red: 1, green: 0, blue: 0, alpha: 0.75).cgColor)
+        for r in rects where r.width > 0 && r.height > 0 { g.stroke(r.insetBy(dx: px / 2, dy: px / 2)) }
+        g.setStrokeColor(UIColor(red: 0, green: 0.3, blue: 1, alpha: 0.9).cgColor)
+        g.setLineWidth(2 * px)
+        for r in rects where r.width > 0 && r.height > 0 {
+            let l = min(8, r.width / 2, r.height / 2)
+            for (c, dx, dy) in [(CGPoint(x: r.minX, y: r.minY), 1.0, 1.0), (CGPoint(x: r.maxX, y: r.minY), -1.0, 1.0),
+                                (CGPoint(x: r.minX, y: r.maxY), 1.0, -1.0), (CGPoint(x: r.maxX, y: r.maxY), -1.0, -1.0)] {
+                g.move(to: CGPoint(x: c.x + dx * l, y: c.y)); g.addLine(to: c); g.addLine(to: CGPoint(x: c.x, y: c.y + dy * l))
+            }
+        }
+        g.strokePath()
     }
 }

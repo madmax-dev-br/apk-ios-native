@@ -54,6 +54,18 @@ final class DebugPanel: UIViewController {
         row.spacing = 8
         row.distribution = .fillEqually
 
+        let boundsLabel = UILabel()
+        boundsLabel.text = "Mostrar limites do layout"
+        boundsLabel.font = .systemFont(ofSize: 14)
+        let boundsSwitch = UISwitch()
+        boundsSwitch.isOn = AndroidHost.showLayoutBounds
+        boundsSwitch.addAction(UIAction { [weak self] a in
+            AndroidHost.showLayoutBounds = (a.sender as? UISwitch)?.isOn ?? false
+            self?.host?.refreshLayoutBounds()
+        }, for: .valueChanged)
+        let boundsRow = UIStackView(arrangedSubviews: [boundsLabel, boundsSwitch])
+        boundsRow.alignment = .center
+
         tabs.selectedSegmentIndex = 0
         tabs.addAction(UIAction { [weak self] _ in self?.show() }, for: .valueChanged)
 
@@ -63,7 +75,7 @@ final class DebugPanel: UIViewController {
         textView.layer.cornerRadius = 8
         textView.textContainerInset = UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
 
-        let stack = UIStackView(arrangedSubviews: [title, row, tabs, textView])
+        let stack = UIStackView(arrangedSubviews: [title, row, boundsRow, tabs, textView])
         stack.axis = .vertical
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false

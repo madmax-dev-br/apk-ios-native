@@ -244,10 +244,76 @@ enum AndroidViewExtras {
     }
 }
 
-/// android.view.Choreographer: frame callbacks run on the main queue once per display frame (~16 ms).
+/// android.view.Choreographer: callbacks run on the main thread at the display's refresh (CADisplayLink), all those
+/// due in one frame together, with that frame's vsync time and in Android's callback-type order (input, animation,
+/// insets animation, traversal, commit). A callback posted while a frame runs waits for the next one. The link runs
+/// only while something is pending.
 enum Choreographer {
     static let C = "Landroid/view/Choreographer;", FC = "Landroid/view/Choreographer$FrameCallback;"
-    final class Peer { var pending: [(id: Int, cb: JObject, token: JObject?)] = []; var next = 0; var frameTime: Int64 = 0 }
+
+    final class Peer {
+        struct Item { let id: Int; let type: Int32; let cb: JObject; let token: JObject?; let due: Int64; let frame: Bool }
+        private var pending: [Item] = []
+        /// Guards `pending`: the display link looks at it without the VM lock.
+        private let lock = NSLock()
+        func remove(where match: (Item) -> Bool) { lock.lock(); pending.removeAll(where: match); lock.unlock() }
+        private var isEmpty: Bool { lock.lock(); defer { lock.unlock() }; return pending.isEmpty }
+        var next = 0
+        var frameTime: Int64 = 0
+        /// Refresh interval measured from the display link (60 Hz until the first frame).
+        var interval: Int64 = 16_666_667
+        weak var host: AndroidHost?
+        var link: CADisplayLink?
+        var frames = 0, batched = 0
+
+        /// Called with the VM lock held, from any thread.
+        func add(_ item: Item, host: AndroidHost?) {
+            lock.lock(); pending.append(item); lock.unlock()
+            if self.host == nil { self.host = host }
+            if Thread.isMainThread { wake() } else { DispatchQueue.main.async { self.wake() } }
+        }
+        private func wake() {
+            if link == nil {
+                let l = CADisplayLink(target: Ticker(self), selector: #selector(Ticker.tick(_:)))
+                l.add(to: .main, forMode: .common)
+                link = l
+            }
+            link?.isPaused = false
+        }
+        fileprivate func tick(_ l: CADisplayLink) {
+            guard let host, host.vm != nil else { l.invalidate(); link = nil; return }
+            if l.duration > 0 { interval = Int64(l.duration * 1e9) }
+            let vsync = Int64(l.timestamp * 1e9)   // CACurrentMediaTime: the same clock as System.nanoTime here
+            // only frames that have something due take the VM lock
+            let limit = vsync + interval / 2
+            lock.lock()
+            let anyDue = pending.contains { $0.due <= limit }, none = pending.isEmpty
+            lock.unlock()
+            guard anyDue else {
+                if none { l.isPaused = true }
+                return
+            }
+            host.dispatch("Choreographer.doFrame") { vm in
+                lock.lock()
+                let due = pending.filter { $0.due <= limit }.sorted { ($0.type, $0.id) < ($1.type, $1.id) }
+                pending.removeAll { $0.due <= limit }
+                lock.unlock()
+                frameTime = vsync
+                frames += 1; batched += due.count
+                for item in due {
+                    if item.frame { try vm.callVirtual(item.cb, "doFrame", "(J)V", [.j(vsync)]) }
+                    else { try vm.callVirtual(item.cb, "run", "()V") }
+                }
+            }
+            if isEmpty { l.isPaused = true }
+        }
+    }
+    /// The display link's target (it keeps its target strongly).
+    private final class Ticker: NSObject {
+        weak var peer: Peer?
+        init(_ p: Peer) { peer = p }
+        @objc func tick(_ l: CADisplayLink) { if let peer { peer.tick(l) } else { l.invalidate() } }
+    }
 
     static func nanos() -> Int64 { Int64(DispatchTime.now().uptimeNanoseconds) }
 
@@ -260,38 +326,34 @@ enum Choreographer {
                 let o = try vm.new(C); vm.singletons["choreographer"] = o; return .ref(o)
             }
             d.s("getMainThreadInstance()\(C)") { vm, _ in try vm.callStatic(try vm.cls(C), "getInstance", "()\(C)") }
-            d.s("getFrameDelay()J") { _, _ in .j(16) }
-            func post(_ vm: VM, _ me: JObject, _ cb: JObject?, token: JObject? = nil, delay: Int64, frame: Bool) {
+            d.s("getFrameDelay()J") { vm, _ in
+                let o = try vm.callStatic(try vm.cls(C), "getInstance", "()\(C)").obj
+                return .j((o?.peer as? Peer).map { $0.interval / 1_000_000 } ?? 16)
+            }
+            func post(_ vm: VM, _ me: JObject, _ cb: JObject?, type: Int32, token: JObject? = nil, delay: Int64, frame: Bool) {
                 guard let cb else { return }
                 let peer = me.peer as! Peer
                 let id = peer.next; peer.next += 1
-                peer.pending.append((id, cb, token))
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(16 + max(0, delay)))) { [weak host = vm.host] in
-                    guard peer.pending.contains(where: { $0.id == id }) else { return }
-                    peer.pending.removeAll { $0.id == id }
-                    peer.frameTime = nanos()
-                    host?.dispatch(frame ? "Choreographer.doFrame" : "Choreographer.callback") { vm in
-                        if frame { try vm.callVirtual(cb, "doFrame", "(J)V", [.j(peer.frameTime)]) }
-                        else { try vm.callVirtual(cb, "run", "()V") }
-                    }
-                }
+                peer.add(.init(id: id, type: type, cb: cb, token: token, due: nanos() + max(0, delay) * 1_000_000, frame: frame),
+                         host: vm.host)
             }
-            d.m("postFrameCallback(\(FC))V") { vm, a in post(vm, a[0].obj!, a[1].obj, delay: 0, frame: true); return .void }
-            d.m("postFrameCallbackDelayed(\(FC)J)V") { vm, a in post(vm, a[0].obj!, a[1].obj, delay: a[2].long, frame: true); return .void }
-            d.m("removeFrameCallback(\(FC))V") { _, a in p(a[0]).pending.removeAll { $0.cb === a[1].obj }; return .void }
+            // a frame callback is CALLBACK_ANIMATION (1), as in Choreographer.postFrameCallbackDelayed
+            d.m("postFrameCallback(\(FC))V") { vm, a in post(vm, a[0].obj!, a[1].obj, type: 1, delay: 0, frame: true); return .void }
+            d.m("postFrameCallbackDelayed(\(FC)J)V") { vm, a in post(vm, a[0].obj!, a[1].obj, type: 1, delay: a[2].long, frame: true); return .void }
+            d.m("removeFrameCallback(\(FC))V") { _, a in p(a[0]).remove { $0.frame && $0.cb === a[1].obj }; return .void }
             d.m("postCallback(ILjava/lang/Runnable;Ljava/lang/Object;)V") { vm, a in
-                post(vm, a[0].obj!, a[2].obj, token: a[3].obj, delay: 0, frame: false); return .void
+                post(vm, a[0].obj!, a[2].obj, type: a[1].int, token: a[3].obj, delay: 0, frame: false); return .void
             }
             d.m("postCallbackDelayed(ILjava/lang/Runnable;Ljava/lang/Object;J)V") { vm, a in
-                post(vm, a[0].obj!, a[2].obj, token: a[3].obj, delay: a[4].long, frame: false); return .void
+                post(vm, a[0].obj!, a[2].obj, type: a[1].int, token: a[3].obj, delay: a[4].long, frame: false); return .void
             }
             d.m("removeCallbacks(ILjava/lang/Runnable;Ljava/lang/Object;)V") { _, a in
-                p(a[0]).pending.removeAll { (a[2].obj == nil || $0.cb === a[2].obj) && (a[3].obj == nil || $0.token === a[3].obj) }
+                p(a[0]).remove { $0.type == a[1].int && (a[2].obj == nil || $0.cb === a[2].obj) && (a[3].obj == nil || $0.token === a[3].obj) }
                 return .void
             }
             d.m("getFrameTime()J") { _, a in .j((p(a[0]).frameTime == 0 ? nanos() : p(a[0]).frameTime) / 1_000_000) }
             d.m("getFrameTimeNanos()J") { _, a in .j(p(a[0]).frameTime == 0 ? nanos() : p(a[0]).frameTime) }
-            d.m("getFrameIntervalNanos()J") { _, _ in .j(16_666_667) }
+            d.m("getFrameIntervalNanos()J") { _, a in .j(p(a[0]).interval) }
         }
         fw.interface(FC, "doFrame(J)V")
     }
