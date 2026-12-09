@@ -4,6 +4,8 @@ import Foundation
 /// PackageInfo / ApplicationInfo / component infos built from the APK's manifest, meta-data as a Bundle, every other
 /// package NameNotFoundException. Like apk-web's app-services-host PackageManager, without the Play Services fakes.
 enum AndroidPackages {
+    /// The app's one uid (Process.myUid, Binder.getCallingUid, ApplicationInfo.uid, RunningAppProcessInfo.uid all agree, as on Android).
+    static let appUid: Int32 = 10_000 + Int32(truncatingIfNeeded: getuid() % 10_000)
     static let PM = "Landroid/content/pm/PackageManager;", PI = "Landroid/content/pm/PackageInfo;",
                AI = "Landroid/content/pm/ApplicationInfo;", ITEM = "Landroid/content/pm/PackageItemInfo;",
                COMP = "Landroid/content/pm/ComponentInfo;", ACT = "Landroid/content/pm/ActivityInfo;",
@@ -29,7 +31,7 @@ enum AndroidPackages {
         // attachInfo keeps the context and runs onCreate, as ActivityThread.installProvider does.
         let CP = "Landroid/content/ContentProvider;"
         final class ProviderState: PropBag { var props: [String: Value] = [:] }
-        fw.define(CP, "Ljava/lang/Object;") { d in
+        fw.define(CP, "Ljava/lang/Object;", interfaces: ["Landroid/content/ComponentCallbacks2;"]) { d in
             d.peer = { ProviderState() }
             func st(_ v: Value) -> ProviderState? { v.obj?.peer as? ProviderState }
             d.m("<init>()V") { _, _ in .void }
@@ -323,7 +325,7 @@ enum AndroidPackages {
         ai.setRef("publicSourceDir", vm.string("/data/app/\(apk.packageName)/base.apk"))
         ai.setRef("nativeLibraryDir", vm.string("/data/app/\(apk.packageName)/lib/arm64"))
         ai.setRef("dataDir", vm.string(data)); ai.setRef("deviceProtectedDataDir", vm.string(data))
-        ai.setInt("uid", 10_000)
+        ai.setInt("uid", appUid)
         ai.setInt("minSdkVersion", apk.minSdk); ai.setInt("targetSdkVersion", apk.targetSdk); ai.setInt("compileSdkVersion", 34)
         ai.setBool("enabled", true)
         ai.setInt("flags", 0x4 | 0x40 | 0x8000 | 0x40_0000 | 0x80_0000)   // HAS_CODE, ALLOW_CLEAR_USER_DATA, ALLOW_BACKUP, SUPPORTS_RTL, INSTALLED

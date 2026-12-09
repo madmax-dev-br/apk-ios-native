@@ -19,6 +19,36 @@ enum Posix {
             var st = stat()
             return .z(fstat(a[0].int, &st) == 0 && (st.st_mode & S_IFMT) == S_IFSOCK)
         }
+        // java.io.FileInputStream's own natives (io_util_md.c handleAvailable / FileInputStream.skip0; ported from apk-browser-lab).
+        // available0 on a regular file is size - offset; on a pipe, socket or tty it is FIONREAD.
+        func streamFD(_ vm: VM, _ v: Value) throws -> Int32 {
+            let n = v.obj?.ref("fd").map { $0.int("descriptor") } ?? -1
+            if n < 0 { throw try ioException(vm, "Stream Closed") }
+            return n
+        }
+        t["Ljava/io/FileInputStream;.initIDs()V"] = { _, _ in .void }
+        t["Ljava/io/FileInputStream;.available0()I"] = { vm, a in
+            let n = try streamFD(vm, a[0])
+            var st = stat()
+            if fstat(n, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG {
+                let pos = Darwin.lseek(n, 0, SEEK_CUR)
+                if pos < 0 { throw try ioException(vm, String(cString: strerror(errno))) }
+                return .i(Int32(clamping: max(0, st.st_size - pos)))
+            }
+            var avail: Int32 = 0
+            if ioctl(n, 0x4004667F /* FIONREAD */, &avail) < 0 { return .i(0) }
+            return .i(max(0, avail))
+        }
+        t["Ljava/io/FileInputStream;.skip0(J)J"] = { vm, a in
+            let n = try streamFD(vm, a[0])
+            let cur = Darwin.lseek(n, 0, SEEK_CUR)
+            if cur < 0 {   // ESPIPE: not seekable, FileInputStream.skip falls back to reading
+                throw try vm.javaException("Ljava/io/FileInputStream$UseManualSkipException;")
+            }
+            let end = Darwin.lseek(n, off_t(a[1].long), SEEK_CUR)
+            if end < 0 { throw try ioException(vm, "Seek error") }
+            return .j(Int64(end - cur))
+        }
         t["Ljava/io/FileDescriptor;.sync()V"] = { vm, a in
             if fsync(a[0].obj!.int("descriptor")) != 0 { throw try ioException(vm, "sync failed") }
             return .void

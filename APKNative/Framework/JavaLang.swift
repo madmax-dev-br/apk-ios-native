@@ -432,6 +432,9 @@ enum JavaLang {
         }
         fw.overlay("Ljava/lang/Math;") { d in
             d.s("random()D") { _, _ in .d(Double.random(in: 0..<1)) }
+            // libcore's Math.randomIntInternal / randomLongInternal (the seed source of ThreadLocalRandom, SplittableRandom...)
+            d.s("randomIntInternal()I") { _, _ in .i(Int32.random(in: .min ... .max)) }
+            d.s("randomLongInternal()J") { _, _ in .j(Int64.random(in: .min ... .max)) }
         }
 
         fw.define("Ljava/lang/System;", O) { d in

@@ -67,6 +67,14 @@ enum AndroidServices {
                 }
                 return .void
             }
+            for sig in ["enforceCallingPermission(\(S)\(S))V", "enforcePermission(\(S)II\(S))V"] {
+                ctx.m(sig) { vm, a in
+                    guard permission(vm, vm.str(a[1]) ?? "") == 0 else {
+                        throw try vm.javaException("Ljava/lang/SecurityException;", "\(vm.str(a[1]) ?? "") não concedida")
+                    }
+                    return .void
+                }
+            }
             ctx.m("getSystemServiceName(Ljava/lang/Class;)\(S)") { vm, a in
                 let name = (a[1].obj?.peer as? JClass)?.name ?? ""
                 return vm.jstr(serviceNames[name])
@@ -128,7 +136,7 @@ enum AndroidServices {
                    "partiallyUpdateAppWidget(ILandroid/widget/RemoteViews;)V")
             d.m("getAppWidgetOptions(I)Landroid/os/Bundle;") { vm, _ in .ref(try AndroidUtil.newBundle(vm)) }
         }
-        fw.define("Landroid/app/Service;", "Landroid/content/ContextWrapper;") { d in
+        fw.define("Landroid/app/Service;", "Landroid/content/ContextWrapper;", interfaces: ["Landroid/content/ComponentCallbacks2;"]) { d in
             d.noop("<init>()V", "onCreate()V", "onDestroy()V", "onStart(Landroid/content/Intent;I)V", "onLowMemory()V",
                    "onTrimMemory(I)V", "onRebind(Landroid/content/Intent;)V", "stopSelf()V", "stopSelf(I)V",
                    "stopForeground(Z)V", "stopForeground(I)V", "onConfigurationChanged(Landroid/content/res/Configuration;)V")
@@ -151,6 +159,34 @@ enum AndroidServices {
             d.m("isDeviceIdleMode()Z") { _, _ in .z(false) }
             d.m("isIgnoringBatteryOptimizations(\(S))Z") { _, _ in .z(true) }
             d.m("getCurrentThermalStatus()I") { _, _ in .i(Int32(ProcessInfo.processInfo.thermalState.rawValue)) }
+            d.m("isWakeLockLevelSupported(I)Z") { _, _ in .z(true) }
+            d.m("newWakeLock(I\(S))Landroid/os/PowerManager$WakeLock;") { vm, a in
+                guard let tag = vm.str(a[2]) else { throw try vm.javaException("Ljava/lang/IllegalArgumentException;", "The tag must not be null.") }
+                let w = try vm.new("Landroid/os/PowerManager$WakeLock;"); (w.peer as? WakeLockPeer)?.tag = tag; return .ref(w)
+            }
+        }
+        // PowerManager.WakeLock: held count only (the app stays in the foreground; iOS manages the CPU), with the reference-counting
+        // rules of the real class: an extra release of a counted lock throws "WakeLock under-locked <tag>"
+        final class WakeLockPeer { var tag = ""; var count = 0; var counted = true; var held = false }
+        fw.define("Landroid/os/PowerManager$WakeLock;", O) { d in
+            d.peer = { WakeLockPeer() }
+            func p(_ v: Value) -> WakeLockPeer { v.obj!.peer as! WakeLockPeer }
+            func acquire(_ w: WakeLockPeer) { if !w.counted || w.count == 0 { w.held = true }; w.count += 1 }
+            d.m("acquire()V") { _, a in acquire(p(a[0])); return .void }
+            d.m("acquire(J)V") { _, a in acquire(p(a[0])); return .void }
+            func release(_ vm: VM, _ w: WakeLockPeer) throws {
+                if !w.counted { w.count = 0; w.held = false; return }
+                w.count -= 1
+                if w.count == 0 { w.held = false }
+                if w.count < 0 { w.count = 0; throw try vm.javaException("Ljava/lang/RuntimeException;", "WakeLock under-locked \(w.tag)") }
+            }
+            d.m("release()V") { vm, a in try release(vm, p(a[0])); return .void }
+            d.m("release(I)V") { vm, a in try release(vm, p(a[0])); return .void }
+            d.m("isHeld()Z") { _, a in .z(p(a[0]).held) }
+            d.m("setReferenceCounted(Z)V") { _, a in p(a[0]).counted = a[1].bool; return .void }
+            d.m("getTag()\(S)") { vm, a in vm.jstr(p(a[0]).tag) }
+            d.m("toString()\(S)") { vm, a in vm.jstr("WakeLock{\(p(a[0]).tag) held=\(p(a[0]).held), refCount=\(p(a[0]).count)}") }
+            d.noop("setWorkSource(Landroid/os/WorkSource;)V", "setStateListener(Ljava/util/concurrent/Executor;Landroid/os/PowerManager$WakeLockStateListener;)V")
         }
         fw.define("Landroid/telephony/SubscriptionManager;", O) { d in
             for m in ["getDefaultSubscriptionId", "getDefaultDataSubscriptionId", "getDefaultSmsSubscriptionId",
@@ -415,7 +451,7 @@ enum AndroidServices {
                 let p = try vm.new(RAP)
                 p.setRef("processName", vm.string(vm.apk.packageName))
                 p.setInt("pid", getpid())
-                p.setInt("uid", Int32(bitPattern: getuid()))
+                p.setInt("uid", AndroidPackages.appUid)
                 p.setInt("importance", 100)                   // IMPORTANCE_FOREGROUND
                 let pkgs = try vm.newArray("[\(S)", 1); pkgs.refs[0] = vm.string(vm.apk.packageName)
                 p.setRef("pkgList", pkgs)
@@ -702,6 +738,11 @@ extension AndroidServices {
             d.noop("notify(I\(N))V", "notify(\(S)I\(N))V", "cancel(I)V", "cancel(\(S)I)V", "cancelAll()V",
                    "deleteNotificationChannel(\(S))V", "deleteNotificationChannelGroup(\(S))V", "notifyAsPackage(\(S)\(S)I\(N))V")
             d.m("areNotificationsEnabled()Z") { _, _ in .z(true) }
+            // notification delegate (API 29; FirebaseMessaging's proxy notifications): remembered, nobody delegates here
+            final class Delegate { static var pkg: String? }
+            d.m("setNotificationDelegate(\(S))V") { vm, a in Delegate.pkg = vm.str(a[1]); return .void }
+            d.m("getNotificationDelegate()\(S)") { vm, _ in vm.jstr(Delegate.pkg) }
+            d.m("canNotifyAsPackage(\(S))Z") { _, _ in .z(false) }
             d.m("areNotificationsPaused()Z") { _, _ in .z(false) }
             d.m("getImportance()I") { _, _ in .i(3) }
             d.m("getCurrentInterruptionFilter()I") { _, _ in .i(1) }

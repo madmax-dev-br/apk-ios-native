@@ -21,6 +21,8 @@ enum AndroidFramework {
         registerOS(fw)
         registerMisc(fw)
         registerContent(fw)
+        Binders.register(fw)
+        TrafficStatsBridge.register(fw)
     }
 
     // MARK: - Context, Application, Activity, Intent, Bundle, Resources
@@ -84,6 +86,63 @@ enum AndroidFramework {
             d.m("deleteFile(Ljava/lang/String;)Z") { vm, a in
                 .z((try? FileManager.default.removeItem(atPath: dataDir(vm, "files") + "/" + (vm.str(a[1]) ?? ""))) != nil)
             }
+            // files/ streams and paths (ContextImpl.openFileInput / openFileOutput / getFileStreamPath; ported from apk-browser-lab).
+            // A name with a path separator is refused as on Android; a missing file throws FileNotFoundException from FileInputStream.
+            func fileName(_ vm: VM, _ v: Value) throws -> String {
+                guard let n = vm.str(v) else { throw try vm.npe("name") }
+                if n.contains("/") { throw try vm.javaException("Ljava/lang/IllegalArgumentException;", "File \(n) contains a path separator") }
+                return n
+            }
+            d.m("getFileStreamPath(Ljava/lang/String;)\(F)") { vm, a in .ref(try file(vm, dataDir(vm, "files") + "/" + fileName(vm, a[1]))) }
+            d.m("openFileInput(Ljava/lang/String;)Ljava/io/FileInputStream;") { vm, a in
+                let f = try file(vm, dataDir(vm, "files") + "/" + fileName(vm, a[1]))
+                let s = try vm.new("Ljava/io/FileInputStream;")
+                try vm.callVirtual(s, "<init>", "(\(F))V", [.ref(f)])
+                return .ref(s)
+            }
+            d.m("openFileOutput(Ljava/lang/String;I)Ljava/io/FileOutputStream;") { vm, a in
+                let mode = a[2].int
+                if mode & 3 != 0 { throw try vm.javaException("Ljava/lang/SecurityException;", "MODE_WORLD_READABLE no longer supported") }
+                let f = try file(vm, dataDir(vm, "files") + "/" + fileName(vm, a[1]))
+                let s = try vm.new("Ljava/io/FileOutputStream;")
+                try vm.callVirtual(s, "<init>", "(\(F)Z)V", [.ref(f), .z(mode & 0x8000 != 0)])   // MODE_APPEND
+                return .ref(s)
+            }
+            d.m("getSharedPreferencesPath(Ljava/lang/String;)\(F)") { vm, a in
+                .ref(try file(vm, dataDir(vm, "shared_prefs") + "/" + (vm.str(a[1]) ?? "null") + ".xml"))
+            }
+            for name in ["getObbDirs", "getExternalMediaDirs"] {
+                d.m("\(name)()[\(F)") { vm, _ in
+                    let arr = try vm.newArray("[\(F)", 1)
+                    arr.refs[0] = try file(vm, dataDir(vm, name == "getObbDirs" ? "obb" : "external/media"))
+                    return .ref(arr)
+                }
+            }
+            // databases/: the framework's own SQLiteDatabase opens them (ContextImpl.openOrCreateDatabase / deleteDatabase)
+            let DB = "Landroid/database/sqlite/SQLiteDatabase;", CF = "Landroid/database/sqlite/SQLiteDatabase$CursorFactory;",
+                EH = "Landroid/database/DatabaseErrorHandler;"
+            func dbPath(_ vm: VM, _ v: Value) -> String {
+                let n = vm.str(v) ?? ""
+                return n.hasPrefix("/") ? n : dataDir(vm, "databases") + "/" + n
+            }
+            func openDB(_ vm: VM, _ a: [Value], _ handler: Value) throws -> Value {
+                var flags: Int32 = 0x10000000                                    // CREATE_IF_NECESSARY
+                if a[2].int & 0x8 != 0 { flags |= 0x20000000 }                    // ENABLE_WRITE_AHEAD_LOGGING
+                if a[2].int & 0x10 != 0 { flags |= 0x10 }                         // NO_LOCALIZED_COLLATORS
+                return try vm.callStatic(vm.cls(DB), "openDatabase", "(Ljava/lang/String;\(CF)I\(EH))\(DB)",
+                                         [vm.jstr(dbPath(vm, a[1])), a[3], .i(flags), handler])
+            }
+            d.m("openOrCreateDatabase(Ljava/lang/String;I\(CF))\(DB)") { vm, a in try openDB(vm, a, .null) }
+            d.m("openOrCreateDatabase(Ljava/lang/String;I\(CF)\(EH))\(DB)") { vm, a in try openDB(vm, a, a[4]) }
+            d.m("deleteDatabase(Ljava/lang/String;)Z") { vm, a in
+                try vm.callStatic(vm.cls(DB), "deleteDatabase", "(\(F))Z", [.ref(try file(vm, dbPath(vm, a[1])))])
+            }
+            d.m("databaseList()[Ljava/lang/String;") { vm, _ in
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: dataDir(vm, "databases"))) ?? []
+                let arr = try vm.newArray("[Ljava/lang/String;", names.count)
+                for (i, n) in names.enumerated() { arr.refs[i] = vm.string(n) }
+                return .ref(arr)
+            }
             d.m("getPackageCodePath()Ljava/lang/String;") { vm, _ in vm.jstr("/data/app/\(vm.apk.packageName)/base.apk") }
             d.m("getPackageResourcePath()Ljava/lang/String;") { vm, _ in vm.jstr("/data/app/\(vm.apk.packageName)/base.apk") }
             d.m("getString(I)Ljava/lang/String;") { vm, a in vm.jstr(try resString(vm, a[1].int)) }
@@ -97,12 +156,15 @@ enum AndroidFramework {
                 throw VMFailure.unimplemented("Context.getSystemService(\"\(vm.str(a[1]) ?? "")\")")
             }
         }
+        // Activity, Application, Service and ContentProvider are ComponentCallbacks2 (Koin's `by inject()` casts to ComponentCallbacks)
+        fw.interface("Landroid/content/ComponentCallbacks;", "onConfigurationChanged(Landroid/content/res/Configuration;)V", "onLowMemory()V")
+        fw.interface("Landroid/content/ComponentCallbacks2;", extends: ["Landroid/content/ComponentCallbacks;"], "onTrimMemory(I)V")
         fw.define("Landroid/content/ContextWrapper;", CTX) { d in
             d.noop("<init>(Landroid/content/Context;)V", "attachBaseContext(Landroid/content/Context;)V")
             d.m("getBaseContext()Landroid/content/Context;") { _, a in a[0] }
         }
         fw.define("Landroid/view/ContextThemeWrapper;", "Landroid/content/ContextWrapper;") { d in d.noop("<init>()V", "setTheme(I)V") }
-        fw.define("Landroid/app/Application;", "Landroid/content/ContextWrapper;") { d in
+        fw.define("Landroid/app/Application;", "Landroid/content/ContextWrapper;", interfaces: ["Landroid/content/ComponentCallbacks2;"]) { d in
             d.noop("<init>()V", "onCreate()V", "onTerminate()V", "onLowMemory()V", "onTrimMemory(I)V",
                    "onConfigurationChanged(Landroid/content/res/Configuration;)V",
                    "unregisterActivityLifecycleCallbacks(Landroid/app/Application$ActivityLifecycleCallbacks;)V",
@@ -117,7 +179,8 @@ enum AndroidFramework {
             }
             d.s("getProcessName()Ljava/lang/String;") { vm, _ in vm.jstr(vm.apk.packageName) }
         }
-        fw.define("Landroid/app/Activity;", "Landroid/view/ContextThemeWrapper;") { d in
+        fw.define("Landroid/app/Activity;", "Landroid/view/ContextThemeWrapper;", interfaces: ["Landroid/content/ComponentCallbacks2;"]) { d in
+            d.noop("onConfigurationChanged(Landroid/content/res/Configuration;)V", "onLowMemory()V", "onTrimMemory(I)V")
             d.peer = { ActivityPeer() }
             func rec(_ v: Value) throws -> AndroidHost.ActivityRecord {
                 guard let r = (v.obj?.peer as? ActivityPeer)?.record else { throw VMFailure(message: "Activity fora da pilha") }
@@ -753,12 +816,49 @@ enum AndroidFramework {
             }
         }
         fw.define("Landroid/os/Message;", "Ljava/lang/Object;") { d in
-            d.fields = [("what", "I"), ("arg1", "I"), ("arg2", "I"), ("obj", "Ljava/lang/Object;"), ("target", "Landroid/os/Handler;"), ("callback", "Ljava/lang/Runnable;")]
+            d.fields = [("what", "I"), ("arg1", "I"), ("arg2", "I"), ("obj", "Ljava/lang/Object;"), ("target", "Landroid/os/Handler;"), ("callback", "Ljava/lang/Runnable;"),
+                        ("replyTo", "Landroid/os/Messenger;"), ("sendingUid", "I"), ("workSourceUid", "I"), ("data", "Landroid/os/Bundle;")]
+            d.m("getData()Landroid/os/Bundle;") { vm, a in
+                if let b = a[0].obj!.ref("data") { return .ref(b) }
+                let b = try vm.new("Landroid/os/Bundle;"); try vm.callVirtual(b, "<init>", "()V"); a[0].obj!.setRef("data", b); return .ref(b)
+            }
+            d.m("peekData()Landroid/os/Bundle;") { _, a in .ref(a[0].obj!.ref("data")) }
+            d.m("setData(Landroid/os/Bundle;)V") { _, a in a[0].obj!.setRef("data", a[1].obj); return .void }
+            d.m("getWhen()J") { _, _ in .j(0) }
+            d.m("getCallback()Ljava/lang/Runnable;") { _, a in .ref(a[0].obj!.ref("callback")) }
+            d.m("setTarget(Landroid/os/Handler;)V") { _, a in a[0].obj!.setRef("target", a[1].obj); return .void }
+            d.m("isAsynchronous()Z") { _, _ in .z(false) }
+            d.noop("setAsynchronous(Z)V")
             d.noop("<init>()V", "recycle()V")
             d.s("obtain()Landroid/os/Message;") { vm, _ in .ref(try vm.new("Landroid/os/Message;")) }
             d.s("obtain(Landroid/os/Handler;)Landroid/os/Message;") { vm, a in let m = try vm.new("Landroid/os/Message;"); m.setRef("target", a[0].obj); return .ref(m) }
             d.s("obtain(Landroid/os/Handler;I)Landroid/os/Message;") { vm, a in
                 let m = try vm.new("Landroid/os/Message;"); m.setRef("target", a[0].obj); m.setInt("what", a[1].int); return .ref(m)
+            }
+            // the remaining Message.obtain overloads (what / arg1 / arg2 / obj), and obtain(Message) copying one
+            func obtain(_ vm: VM, _ h: JObject?, _ what: Int32, _ a1: Int32, _ a2: Int32, _ obj: JObject?) throws -> Value {
+                let m = try vm.new("Landroid/os/Message;")
+                m.setRef("target", h); m.setInt("what", what); m.setInt("arg1", a1); m.setInt("arg2", a2); m.setRef("obj", obj)
+                return .ref(m)
+            }
+            d.s("obtain(Landroid/os/Handler;III)Landroid/os/Message;") { vm, a in try obtain(vm, a[0].obj, a[1].int, a[2].int, a[3].int, nil) }
+            d.s("obtain(Landroid/os/Handler;IIILjava/lang/Object;)Landroid/os/Message;") { vm, a in try obtain(vm, a[0].obj, a[1].int, a[2].int, a[3].int, a[4].obj) }
+            d.s("obtain(Landroid/os/Handler;ILjava/lang/Object;)Landroid/os/Message;") { vm, a in try obtain(vm, a[0].obj, a[1].int, 0, 0, a[2].obj) }
+            d.s("obtain(Landroid/os/Message;)Landroid/os/Message;") { vm, a in
+                guard let o = a[0].obj else { throw try vm.npe("Message.obtain(null)") }
+                let m = try vm.new("Landroid/os/Message;")
+                for f in ["what", "arg1", "arg2", "sendingUid", "workSourceUid"] { m.setInt(f, o.int(f)) }
+                for f in ["obj", "target", "callback", "replyTo"] { m.setRef(f, o.ref(f)) }
+                if let data = o.ref("data") {
+                    let b = try vm.new("Landroid/os/Bundle;"); try vm.callVirtual(b, "<init>", "(Landroid/os/Bundle;)V", [.ref(data)]); m.setRef("data", b)
+                }
+                return .ref(m)
+            }
+            d.m("copyFrom(Landroid/os/Message;)V") { _, a in
+                guard let m = a[0].obj, let o = a[1].obj else { return .void }
+                for f in ["what", "arg1", "arg2", "sendingUid", "workSourceUid"] { m.setInt(f, o.int(f)) }
+                for f in ["obj", "replyTo"] { m.setRef(f, o.ref(f)) }
+                m.setRef("data", o.ref("data")); return .void
             }
             d.s("obtain(Landroid/os/Handler;Ljava/lang/Runnable;)Landroid/os/Message;") { vm, a in
                 let m = try vm.new("Landroid/os/Message;"); m.setRef("target", a[0].obj); m.setRef("callback", a[1].obj); return .ref(m)
@@ -768,6 +868,27 @@ enum AndroidFramework {
                 try vm.callVirtual(t, "sendMessage", "(Landroid/os/Message;)Z", [a[0]]); return .void
             }
             d.m("getTarget()Landroid/os/Handler;") { _, a in .ref(a[0].obj!.ref("target")) }
+        }
+        // android.os.Debug: no debugger attaches to the VM; memory figures come from the host process
+        fw.define("Landroid/os/Debug;", "Ljava/lang/Object;") { d in
+            d.s("isDebuggerConnected()Z") { _, _ in .z(false) }
+            d.s("waitingForDebugger()Z") { _, _ in .z(false) }
+            d.noop("waitForDebugger()V", "startMethodTracing()V", "startMethodTracing(Ljava/lang/String;)V", "stopMethodTracing()V",
+                   "startNativeTracing()V", "stopNativeTracing()V", "changeDebugPort(I)V")
+            func resident() -> Int64 {
+                var info = mach_task_basic_info(), n = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+                let r = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &n) } }
+                return r == KERN_SUCCESS ? Int64(info.resident_size) : 0
+            }
+            d.s("getNativeHeapSize()J") { _, _ in .j(resident()) }
+            d.s("getNativeHeapAllocatedSize()J") { _, _ in .j(resident()) }
+            d.s("getNativeHeapFreeSize()J") { _, _ in .j(0) }
+            d.s("getPss()J") { _, _ in .j(resident() / 1024) }
+            d.s("threadCpuTimeNanos()J") { _, _ in .j(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID))) }
+            d.s("getGlobalAllocCount()I") { _, _ in .i(0) }
+            d.s("getGlobalAllocSize()I") { _, _ in .i(0) }
+            d.s("getLoadedClassCount()I") { _, _ in .i(0) }
+            d.s("isVmapStack()Z") { _, _ in .z(false) }
         }
         fw.define("Landroid/os/SystemClock;", "Ljava/lang/Object;") { d in
             d.s("uptimeMillis()J") { _, _ in .j(Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000)) }
@@ -780,8 +901,18 @@ enum AndroidFramework {
         }
         // The virtual device's identity: Android 13 (SDK 33), as the lab reports.
         fw.define("Landroid/os/Build$VERSION;", "Ljava/lang/Object;") { d in
-            d.statics = [("SDK_INT", "I"), ("RELEASE", "Ljava/lang/String;"), ("CODENAME", "Ljava/lang/String;")]
-            d.staticInit = { vm, c in c.staticPrims[0] = 33; c.staticRefs[1] = vm.string("13"); c.staticRefs[2] = vm.string("REL") }
+            // every public field of Build.VERSION (Firebase's FirebaseInitProvider reads INCREMENTAL, others SECURITY_PATCH, BASE_OS...)
+            let strings: [(String, String)] = [("RELEASE", "13"), ("CODENAME", "REL"), ("INCREMENTAL", "1"), ("SDK", "33"),
+                                               ("RELEASE_OR_CODENAME", "13"), ("RELEASE_OR_PREVIEW_DISPLAY", "13"), ("BASE_OS", ""),
+                                               ("SECURITY_PATCH", "2022-08-05")]
+            let ints: [(String, Int64)] = [("SDK_INT", 33), ("PREVIEW_SDK_INT", 0), ("MEDIA_PERFORMANCE_CLASS", 0), ("SDK_INT_FULL", 3_300_000)]
+            d.statics = ints.map { ($0.0, "I") } + strings.map { ($0.0, "Ljava/lang/String;") } + [("ALL_CODENAMES", "[Ljava/lang/String;")]
+            d.staticInit = { vm, c in
+                for (n, v) in ints { if let f = c.staticFields[n] { c.staticPrims[f.slot] = v } }
+                for (n, v) in strings { if let f = c.staticFields[n] { c.staticRefs[f.slot] = vm.string(v) } }
+                let arr = try vm.newArray("[Ljava/lang/String;", 1); arr.refs[0] = vm.string("REL")
+                if let f = c.staticFields["ALL_CODENAMES"] { c.staticRefs[f.slot] = arr }
+            }
         }
         fw.define("Landroid/os/Build;", "Ljava/lang/Object;") { d in
             let fields = ["MODEL": "APK Native", "MANUFACTURER": "APK Native", "BRAND": "apknative", "DEVICE": "apknative", "PRODUCT": "apknative",

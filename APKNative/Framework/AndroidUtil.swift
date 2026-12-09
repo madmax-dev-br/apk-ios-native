@@ -61,6 +61,27 @@ enum AndroidUtil {
             d.m("<init>(Landroid/os/Bundle;)V") { _, a in a[0].obj!.peer = b(a[1]).copy(); return .void }
             d.m("<init>(Landroid/os/PersistableBundle;)V") { _, a in a[0].obj!.peer = b(a[1]).copy(); return .void }
             d.m("getClassLoader()Ljava/lang/ClassLoader;") { _, _ in .null }
+            // Parcel form (Bundle.writeToParcel / Parcel.readBundle -> Bundle(Parcel, int)): length, 'BNDL', then the Bundle itself
+            // as an in-process object slot; reading gives a copy, as unparcelling does on Android
+            let BNDL: Int32 = 0x4C444E42
+            d.m("writeToParcel(Landroid/os/Parcel;I)V") { vm, a in
+                let p = try Parcels.native(vm, a[1].obj)
+                p.writeInt(Int32(4 + Parcels.BINDER_OBJECT_SIZE)); p.writeInt(BNDL); Parcels.writeObject(p, a[0].obj)
+                return .void
+            }
+            d.m("describeContents()I") { _, _ in .i(0) }
+            func readInto(_ vm: VM, _ target: JObject, _ p: Parcels.NativeParcel, _ length: Int32) throws {
+                if length <= 0 { target.peer = BundleData(); return }
+                guard p.readInt() == BNDL else { throw try vm.javaException("Ljava/lang/IllegalStateException;", "Bad magic number for Bundle") }
+                target.peer = ((try Parcels.readObject(vm, p))?.peer as? BundleData)?.copy() ?? BundleData()
+            }
+            d.m("<init>(Landroid/os/Parcel;I)V") { vm, a in try readInto(vm, a[0].obj!, try Parcels.native(vm, a[1].obj), a[2].int); return .void }
+            d.m("<init>(Landroid/os/Parcel;)V") { vm, a in
+                let p = try Parcels.native(vm, a[1].obj); try readInto(vm, a[0].obj!, p, p.readInt()); return .void
+            }
+            d.m("readFromParcel(Landroid/os/Parcel;)V") { vm, a in
+                let p = try Parcels.native(vm, a[1].obj); try readInto(vm, a[0].obj!, p, p.readInt()); return .void
+            }
             for (name, t) in typed {
                 d.m("put\(name)(Ljava/lang/String;\(t))V") { vm, a in b(a[0]).put(key(vm, a[1]), a[2], t); return .void }
                 d.m("get\(name)(Ljava/lang/String;)\(t)") { vm, a in
@@ -111,7 +132,7 @@ enum AndroidUtil {
     private static func process(_ fw: Framework) {
         fw.define("Landroid/os/Process;", "Ljava/lang/Object;") { d in
             d.s("myPid()I") { _, _ in .i(getpid()) }
-            d.s("myUid()I") { _, _ in .i(10_000 + Int32(truncatingIfNeeded: getuid() % 10_000)) }
+            d.s("myUid()I") { _, _ in .i(AndroidPackages.appUid) }
             d.s("myTid()I") { vm, _ in .i(Int32(truncatingIfNeeded: vm.threads.current.id)) }
             d.s("myUserHandle()Landroid/os/UserHandle;") { _, _ in .null }
             d.s("myProcessName()Ljava/lang/String;") { vm, _ in vm.jstr(vm.apk.packageName) }
@@ -201,6 +222,36 @@ enum AndroidUtil {
             d.s("decode(Ljava/lang/String;I)[B") { vm, a in
                 guard let s = vm.str(a[0]) else { throw try vm.npe("Base64.decode(null)") }
                 return .ref(try byteArray(vm, decode(vm, Array(s.utf8))))
+            }
+        }
+        // android.util.Base64OutputStream (ported from apk-browser-lab): written bytes are encoded (or decoded) with Base64's flags and
+        // reach the wrapped stream on close(), which also closes it unless NO_CLOSE (16); the output equals Base64.encode(all bytes, flags)
+        final class B64Peer { var out: JObject?; var flags: Int32 = 0; var encode = true; var buffer: [UInt8] = []; var closed = false }
+        fw.define("Landroid/util/Base64OutputStream;", "Ljava/io/FilterOutputStream;") { d in
+            d.peer = { B64Peer() }
+            func p(_ vm: VM, _ v: Value) throws -> B64Peer {
+                guard let b = v.obj?.peer as? B64Peer, b.out != nil else {
+                    throw try vm.javaException("Ljava/lang/IllegalStateException;", "Base64OutputStream used before construction")
+                }
+                return b
+            }
+            func initialize(_ a: [Value], _ encode: Bool) {
+                guard let o = a[0].obj, let b = o.peer as? B64Peer else { return }
+                o.setRef("out", a[1].obj); b.out = a[1].obj; b.flags = a[2].int; b.encode = encode
+            }
+            d.m("<init>(Ljava/io/OutputStream;I)V") { _, a in initialize(a, true); return .void }
+            d.m("<init>(Ljava/io/OutputStream;IZ)V") { _, a in initialize(a, a[3].bool); return .void }
+            d.m("write(I)V") { vm, a in try p(vm, a[0]).buffer.append(UInt8(truncatingIfNeeded: a[1].int)); return .void }
+            d.m("write([BII)V") { vm, a in try p(vm, a[0]).buffer += bytes(a[1], Int(a[2].int), Int(a[3].int)); return .void }
+            d.m("write([B)V") { vm, a in try p(vm, a[0]).buffer += bytes(a[1]); return .void }
+            d.m("flush()V") { _, _ in .void }
+            d.m("close()V") { vm, a in
+                let b = try p(vm, a[0]); if b.closed { return .void }; b.closed = true
+                let output = b.encode ? encode(b.buffer, b.flags) : try decode(vm, b.buffer)
+                let out = b.out!
+                try vm.callVirtual(out, "write", "([BII)V", [.ref(try byteArray(vm, output)), .i(0), .i(Int32(output.count))])
+                try vm.callVirtual(out, b.flags & 16 != 0 ? "flush" : "close", "()V")
+                return .void
             }
         }
     }
